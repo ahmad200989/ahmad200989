@@ -316,6 +316,7 @@ export function AgentControlBar({
               aria-label="Toggle microphone"
               source={Track.Source.Microphone}
               pressed={microphoneToggle.enabled}
+              pending={microphoneToggle.pending}
               disabled={microphoneToggle.pending}
               audioTrack={microphoneTrack}
               onPressedChange={microphoneToggle.toggle}

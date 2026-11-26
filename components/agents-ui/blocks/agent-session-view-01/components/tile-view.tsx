@@ -74,7 +74,11 @@ interface TileLayoutProps {
   audioVisualizer?: AudioVisualizerConfig;
 }
 
-export function TileLayout({ themeMode, isChatOpen, audioVisualizer }: TileLayoutProps) {
+export const TileLayout = React.memo(function TileLayout({
+  themeMode,
+  isChatOpen,
+  audioVisualizer,
+}: TileLayoutProps) {
   const { videoTrack: agentVideoTrack } = useVoiceAssistant();
   const [screenShareTrack] = useTracks([Track.Source.ScreenShare]);
   const cameraTrack: TrackReference | undefined = useLocalTrackRef(Track.Source.Camera);
@@ -128,7 +132,6 @@ export function TileLayout({ themeMode, isChatOpen, audioVisualizer }: TileLayou
                     type={audioVisualizerType}
                     config={audioVisualizerConfig}
                     themeMode={themeMode}
-                    isChatOpen={isChatOpen}
                     className={cn(
                       'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2',
                       'bg-background rounded-[50px] border border-transparent transition-[border,drop-shadow]',
@@ -229,4 +232,4 @@ export function TileLayout({ themeMode, isChatOpen, audioVisualizer }: TileLayou
       </div>
     </div>
   );
-}
+});

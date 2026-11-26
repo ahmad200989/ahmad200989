@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { type toggleVariants } from '@/components/ui/toggle';
+import { runMicOperation } from '@/lib/agents-ui/mic-health';
 import { cn } from '@/lib/shadcn/utils';
 
 const selectVariants = cva(
@@ -274,18 +275,22 @@ export function AgentTrackControl({
   };
 
   const handleActiveDeviceChange = (deviceId: string) => {
-    setActiveMediaDevice(deviceId);
-    onActiveDeviceChange?.(deviceId);
+    void runMicOperation(async () => {
+      await setActiveMediaDevice(deviceId);
+      // Only persist a device that actually switched; a removed/invalid device must not be
+      // replayed on the next call and break mic acquisition.
+      onActiveDeviceChange?.(deviceId);
+    }).catch((error: unknown) => {
+      onMediaDeviceError?.(error instanceof Error ? error : new Error(String(error)));
+    });
   };
 
   const filteredDevices = useMemo(() => devices.filter((d) => d.deviceId !== ''), [devices]);
-  // Before permission is granted, the browser reports devices with blank ids, which get filtered
-  // out here — that's an *unknown* device count, not a confirmed empty one. Only treat it as
-  // "no devices" once a permission-gated check has actually run and still come up empty;
-  // otherwise the toggle disables itself before the user ever gets a chance to grant permission.
-  const noDevices = Boolean(kind) && requestPermissionsState && filteredDevices.length === 0;
-  const resolvedPressed = pressed && !noDevices;
 
+  // Device enumeration only drives the device picker. It must never override the mic/camera
+  // toggle: the track state comes from the room, and an empty or delayed device list (a denied
+  // permission, a transient enumeration failure) would otherwise show a live mic as off. Clicking
+  // that misleading button then mutes the real track, which looks like the agent stopped hearing.
   return (
     <div
       className={cn(
@@ -298,8 +303,8 @@ export function AgentTrackControl({
         source={source}
         pending={pending}
         variant={variant ?? 'default'}
-        pressed={resolvedPressed}
-        disabled={noDevices || disabled}
+        pressed={pressed}
+        disabled={disabled}
         onPressedChange={onPressedChange}
         className="peer/track group/track focus:z-10 has-[.audiovisualizer]:w-auto has-[.audiovisualizer]:px-3 has-[~_button]:rounded-r-none has-[~_button]:border-r-0 has-[~_button]:pr-2 has-[~_button]:pl-3"
       >
@@ -307,8 +312,8 @@ export function AgentTrackControl({
           <AgentAudioVisualizerBar
             size="icon"
             barCount={3}
-            state={resolvedPressed ? 'speaking' : 'disconnected'}
-            audioTrack={resolvedPressed ? audioTrack : undefined}
+            state={pressed ? 'speaking' : 'disconnected'}
+            audioTrack={pressed ? audioTrack : undefined}
             className="audiovisualizer flex h-6 w-auto items-center justify-center gap-0.5"
           >
             <span
@@ -333,7 +338,7 @@ export function AgentTrackControl({
           className={cn([
             'relative',
             'before:bg-border before:absolute before:inset-y-0 before:left-0 before:my-2.5 before:w-px has-[~_button]:before:content-[""]',
-            !resolvedPressed && 'before:bg-destructive/20',
+            !pressed && 'before:bg-destructive/20',
           ])}
         />
       )}

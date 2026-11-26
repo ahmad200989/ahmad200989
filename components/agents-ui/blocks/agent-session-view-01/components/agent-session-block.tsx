@@ -1,8 +1,15 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Track } from 'livekit-client';
 import { AnimatePresence, type MotionProps, motion } from 'motion/react';
-import { useAgent, useSessionContext, useSessionMessages } from '@livekit/components-react';
+import { toast } from 'sonner';
+import {
+  type ReceivedMessage,
+  useAgent,
+  useSessionContext,
+  useSessionMessages,
+} from '@livekit/components-react';
 import { type AgentAudioVisualizerAuraProps } from '@/components/agents-ui/agent-audio-visualizer-aura';
 import { type AgentAudioVisualizerBarProps } from '@/components/agents-ui/agent-audio-visualizer-bar';
 import { type AgentAudioVisualizerGridProps } from '@/components/agents-ui/agent-audio-visualizer-grid';
@@ -36,6 +43,49 @@ const DEFAULT_CONTROLS: AgentControlBarControls = {
   camera: false,
   screenShare: false,
 };
+
+const DEFAULT_AUDIO_VISUALIZER: AudioVisualizerConfig = { type: 'bar' };
+
+const STREAM_FRAME_MS = 32;
+
+/**
+ * Coalesces rapid text-stream updates to one render per frame window. LiveKit
+ * emits a message array for every text chunk; rendering each chunk directly
+ * makes the transcript, scroller, and visualizer fight over layout.
+ */
+function useSmoothedMessages(messages: ReceivedMessage[]): ReceivedMessage[] {
+  const [smoothed, setSmoothed] = useState(messages);
+  const latest = useRef(messages);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastUpdate = useRef(0);
+
+  useEffect(() => {
+    latest.current = messages;
+    if (timer.current !== null) return;
+
+    const elapsed = performance.now() - lastUpdate.current;
+    if (elapsed >= STREAM_FRAME_MS) {
+      lastUpdate.current = performance.now();
+      setSmoothed(latest.current);
+      return;
+    }
+
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      lastUpdate.current = performance.now();
+      setSmoothed(latest.current);
+    }, STREAM_FRAME_MS - elapsed);
+  }, [messages]);
+
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+    },
+    []
+  );
+
+  return smoothed;
+}
 
 const BOTTOM_VIEW_MOTION_PROPS: MotionProps = {
   variants: {
@@ -172,7 +222,7 @@ export function AgentSessionView_01({
   preConnectMessage = 'Agent is listening, ask it a question',
   controls = DEFAULT_CONTROLS,
   isPreConnectBufferEnabled = true,
-  audioVisualizer = { type: 'bar' },
+  audioVisualizer = DEFAULT_AUDIO_VISUALIZER,
   themeMode,
   onDisconnect,
   ref,
@@ -181,13 +231,30 @@ export function AgentSessionView_01({
 }: React.ComponentProps<'section'> & AgentSessionView_01Props) {
   const session = useSessionContext();
   const { messages } = useSessionMessages(session);
+  const visibleMessages = useSmoothedMessages(messages);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const { state: agentState } = useAgent();
 
-  const finalControls = {
-    ...DEFAULT_CONTROLS,
-    ...controls,
-  };
+  const finalControls = useMemo(
+    () => ({
+      ...DEFAULT_CONTROLS,
+      ...controls,
+    }),
+    [controls]
+  );
+
+  const handleDeviceError = useCallback(
+    ({ source, error }: { source: Track.Source; error: Error }) => {
+      const label =
+        source === Track.Source.Microphone
+          ? 'Microphone'
+          : source === Track.Source.Camera
+            ? 'Camera'
+            : 'Screen share';
+      toast.error(`${label} unavailable`, { description: error.message });
+    },
+    []
+  );
 
   return (
     <section
@@ -208,7 +275,7 @@ export function AgentSessionView_01({
           >
             <AgentChatTranscript
               agentState={agentState}
-              messages={messages}
+              messages={visibleMessages}
               className="mx-auto max-w-2xl **:data-[slot=message-scroller-content]:p-4 **:data-[slot=message-scroller-content]:pt-40! @md/agent-session-block:**:data-[slot=message-scroller-content]:p-6"
             />
           </motion.div>
@@ -246,6 +313,7 @@ export function AgentSessionView_01({
             isConnected={session.isConnected}
             onDisconnect={onDisconnect ?? session.end}
             onIsChatOpenChange={setIsChatOpen}
+            onDeviceError={handleDeviceError}
           />
         </div>
       </motion.div>

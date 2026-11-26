@@ -1,6 +1,6 @@
 'use client';
 
-import { type ComponentProps, useEffect, useRef } from 'react';
+import { type ComponentProps, memo, useEffect, useMemo, useRef } from 'react';
 import { Streamdown } from 'streamdown';
 import { type AgentState, type ReceivedMessage } from '@livekit/components-react';
 import { AgentChatIndicator } from '@/components/agents-ui/agent-chat-indicator';
@@ -66,6 +66,44 @@ export interface AgentChatTranscriptProps
   className?: string;
 }
 
+interface TranscriptMessageRowProps {
+  id: string;
+  timestamp: number;
+  message: string;
+  isUser: boolean | undefined;
+  scrollAnchor: boolean;
+  locale: string;
+}
+
+/**
+ * Isolates each bubble so streamed chunks only re-render the active message,
+ * not the whole conversation.
+ */
+const TranscriptMessageRow = memo(function TranscriptMessageRow({
+  id,
+  timestamp,
+  message,
+  isUser,
+  scrollAnchor,
+  locale,
+}: TranscriptMessageRowProps) {
+  const title = new Date(timestamp).toLocaleTimeString(locale, { timeStyle: 'full' });
+
+  return (
+    <MessageScrollerItem messageId={id} scrollAnchor={scrollAnchor}>
+      <Message align={isUser ? 'end' : 'start'} title={title}>
+        <MessageContent>
+          <Bubble align={isUser ? 'end' : 'start'} variant={isUser ? 'secondary' : 'ghost'}>
+            <BubbleContent>
+              <Streamdown>{message}</Streamdown>
+            </BubbleContent>
+          </Bubble>
+        </MessageContent>
+      </Message>
+    </MessageScrollerItem>
+  );
+});
+
 function ScrollToEndOnLocalMessage({ messages }: { messages: ReceivedMessage[] }) {
   const { scrollToEnd } = useMessageScroller();
   const lastMessage = messages.at(-1);
@@ -117,6 +155,10 @@ export function AgentChatTranscript({
 }: AgentChatTranscriptProps) {
   const anchorsLocalMessages =
     scrollAnchor === true || scrollAnchor === 'any' || scrollAnchor === 'user';
+  const locale = useMemo(
+    () => (typeof navigator !== 'undefined' ? navigator.language : 'en-US'),
+    []
+  );
 
   return (
     <MessageScrollerProvider
@@ -135,36 +177,23 @@ export function AgentChatTranscript({
           >
             {messages.map((receivedMessage) => {
               const { id, timestamp, from, message } = receivedMessage;
-              const time = new Date(timestamp);
               const isUser = from?.isLocal;
-              const locale = typeof navigator !== 'undefined' ? navigator.language : 'en-US';
-              const title = time.toLocaleTimeString(locale, { timeStyle: 'full' });
-              let _scrollAnchor = false;
-
-              if (
+              const isScrollAnchor =
                 scrollAnchor === true ||
                 scrollAnchor === 'any' ||
                 (scrollAnchor === 'user' && isUser) ||
-                (scrollAnchor === 'other' && !isUser)
-              ) {
-                _scrollAnchor = true;
-              }
+                (scrollAnchor === 'other' && !isUser);
 
               return (
-                <MessageScrollerItem key={id} messageId={id} scrollAnchor={_scrollAnchor}>
-                  <Message align={isUser ? 'end' : 'start'} title={title}>
-                    <MessageContent>
-                      <Bubble
-                        align={isUser ? 'end' : 'start'}
-                        variant={isUser ? 'secondary' : 'ghost'}
-                      >
-                        <BubbleContent>
-                          <Streamdown>{message}</Streamdown>
-                        </BubbleContent>
-                      </Bubble>
-                    </MessageContent>
-                  </Message>
-                </MessageScrollerItem>
+                <TranscriptMessageRow
+                  key={id}
+                  id={id}
+                  timestamp={timestamp}
+                  message={message}
+                  isUser={isUser}
+                  scrollAnchor={isScrollAnchor}
+                  locale={locale}
+                />
               );
             })}
 

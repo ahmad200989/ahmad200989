@@ -1,6 +1,6 @@
 'use client';
 
-import { type ComponentProps } from 'react';
+import { type ComponentProps, useRef } from 'react';
 import { type VariantProps } from 'class-variance-authority';
 import { PhoneOffIcon } from 'lucide-react';
 import { useSessionContext } from '@livekit/components-react';
@@ -57,11 +57,14 @@ export function AgentDisconnectButton({
   ...props
 }: AgentDisconnectButtonProps) {
   const { end } = useSessionContext();
+  const endingRef = useRef(false);
   const handleClick = (event: React.MouseEvent<HTMLButtonElement>) => {
     onClick?.(event);
-    if (typeof end === 'function') {
-      end();
-    }
+    if (endingRef.current || typeof end !== 'function') return;
+    endingRef.current = true;
+    void end().finally(() => {
+      endingRef.current = false;
+    });
   };
 
   return (

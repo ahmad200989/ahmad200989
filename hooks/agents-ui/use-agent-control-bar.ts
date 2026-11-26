@@ -4,9 +4,11 @@ import {
   type TrackReference,
   useLocalParticipantPermissions,
   usePersistentUserChoices,
+  useRoomContext,
   useSessionContext,
   useTrackToggle,
 } from '@livekit/components-react';
+import { runMicOperation, setMicrophoneMutedByUser } from '@/lib/agents-ui/mic-health';
 
 const trackSourceToProtocol = (source: Track.Source) => {
   // NOTE: this mapping avoids importing the protocol package as that leads to a significant bundle size increase
@@ -72,20 +74,34 @@ export function useInputControls({
   const {
     local: { microphoneTrack },
   } = useSessionContext();
+  const room = useRoomContext();
+
+  const handleMicrophoneToggleError = useCallback(
+    (error: Error) => onDeviceError?.({ source: Track.Source.Microphone, error }),
+    [onDeviceError]
+  );
+  const handleCameraToggleError = useCallback(
+    (error: Error) => onDeviceError?.({ source: Track.Source.Camera, error }),
+    [onDeviceError]
+  );
+  const handleScreenShareToggleError = useCallback(
+    (error: Error) => onDeviceError?.({ source: Track.Source.ScreenShare, error }),
+    [onDeviceError]
+  );
 
   const microphoneToggle = useTrackToggle({
     source: Track.Source.Microphone,
-    onDeviceError: (error) => onDeviceError?.({ source: Track.Source.Microphone, error }),
+    onDeviceError: handleMicrophoneToggleError,
   });
 
   const cameraToggle = useTrackToggle({
     source: Track.Source.Camera,
-    onDeviceError: (error) => onDeviceError?.({ source: Track.Source.Camera, error }),
+    onDeviceError: handleCameraToggleError,
   });
 
   const screenShareToggle = useTrackToggle({
     source: Track.Source.ScreenShare,
-    onDeviceError: (error) => onDeviceError?.({ source: Track.Source.ScreenShare, error }),
+    onDeviceError: handleScreenShareToggleError,
   });
 
   const {
@@ -122,12 +138,43 @@ export function useInputControls({
   );
 
   const handleToggleMicrophone = useCallback(
-    async (enabled?: boolean) => {
-      await microphoneToggle.toggle(enabled);
-      // persist audio input enabled preference
-      saveAudioInputEnabled(!microphoneToggle.enabled);
-    },
-    [microphoneToggle, saveAudioInputEnabled]
+    // Ignore the button's boolean: it comes from a UI observable that can lag the room. A stale
+    // value would turn an "unmute" click into a mute. The room is the source of truth.
+    async () =>
+      runMicOperation(async () => {
+        const nextEnabled = !room.localParticipant.isMicrophoneEnabled;
+        setMicrophoneMutedByUser(!nextEnabled);
+
+        let actuallyEnabled = false;
+        try {
+          if (nextEnabled) {
+            // A muted track can outlive a broken input device. Unpublish it so toggling back on
+            // acquires a fresh MediaStreamTrack instead of unmuting a dead one.
+            const publication = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+            const localTrack = publication?.track;
+            const mediaTrack = localTrack?.mediaStreamTrack;
+            if (localTrack && (!mediaTrack || mediaTrack.readyState === 'ended')) {
+              await room.localParticipant.unpublishTrack(localTrack, true).catch(() => {});
+            }
+
+            await microphoneToggle.toggle(true);
+            if (!room.localParticipant.isMicrophoneEnabled) {
+              await microphoneToggle.toggle(false);
+              await microphoneToggle.toggle(true);
+            }
+          } else {
+            await microphoneToggle.toggle(false);
+          }
+        } finally {
+          // Keep the recovery heartbeat and the saved preference aligned with the real track,
+          // even if the browser denied the device switch.
+          actuallyEnabled = room.localParticipant.isMicrophoneEnabled;
+          setMicrophoneMutedByUser(!actuallyEnabled);
+          saveAudioInputEnabled(actuallyEnabled);
+        }
+        return actuallyEnabled;
+      }),
+    [microphoneToggle, room, saveAudioInputEnabled]
   );
 
   const handleToggleScreenShare = useCallback(

@@ -74,7 +74,6 @@ function getBarClassName(size: AgentAudioVisualizerBarProps['size']) {
 }
 
 interface AudioVisualizerProps extends MotionProps {
-  isChatOpen: boolean;
   type: 'bar' | 'wave' | 'grid' | 'radial' | 'aura';
   config?:
     | AgentAudioVisualizerBarProps
